@@ -1,0 +1,193 @@
+import { randomUUID } from 'node:crypto';
+import { test, expect } from '@playwright/test';
+
+function student(name) {
+  return { name, email: randomUUID() + '@example.edu', password: randomUUID() };
+}
+
+async function register(page, name) {
+  // page.request and this browser tab share a session cookie.
+  const response = await page.request.post('/api/register', { data: student(name) });
+  await expect(response).toBeOK();
+}
+
+test('a borrower reserves gear and sees the return recorded by its owner', async ({
+  page: borrower,
+  browser,
+  baseURL,
+}) => {
+  const owner = await browser.newPage({ baseURL });
+  try {
+    await register(owner, 'Asha Rao');
+    await register(borrower, 'Ishaan Shah');
+    const title = 'Seminar projector ' + randomUUID().slice(0, 6);
+    const listing = await owner.request.post('/api/items', {
+      data: {
+        title,
+        category: 'Electronics',
+        condition: 'Good',
+        image: 'projector',
+        location: 'Library lobby',
+        description: 'Includes an HDMI cable and travel case.',
+      },
+    });
+    await expect(listing).toBeOK();
+
+    await borrower.goto('/');
+    await borrower.getByRole('searchbox').fill(title);
+    await borrower.getByText(title, { exact: true }).click();
+    const today = new Date().toISOString().slice(0, 10);
+    await expect(borrower.getByLabel('Pick up', { exact: true })).toHaveValue(today);
+    await expect(borrower.getByLabel('Return', { exact: true })).toHaveValue(today);
+    await borrower.getByRole('button', { name: 'Reserve item' }).click();
+    await expect(borrower.getByRole('heading', { name: 'Reservation confirmed' })).toBeVisible();
+    await borrower.getByRole('button', { name: 'View my loans' }).click();
+    await expect(borrower).toHaveURL(/#loans$/);
+    await expect(borrower.getByText(title, { exact: true })).toBeVisible();
+
+    await owner.goto('/#loans');
+    await owner.getByRole('button', { name: /Lending/i }).click();
+    await expect(owner.getByText(title, { exact: true })).toBeVisible();
+    await owner.getByRole('button', { name: 'Mark collected' }).click();
+    await owner.getByRole('button', { name: 'Mark returned' }).click();
+    await expect(owner.getByText(title, { exact: true })).toHaveCount(0);
+    await owner.getByRole('button', { name: 'History' }).click();
+    await expect(owner.getByText('Returned', { exact: true })).toBeVisible();
+    await borrower.reload();
+    await borrower.getByRole('button', { name: 'History' }).click();
+    await expect(borrower.getByText('Returned', { exact: true })).toBeVisible();
+  } finally {
+    await owner.close();
+  }
+});
+
+test('a lender uploads a photo, publishes a listing and removes it', async ({ page }) => {
+  await register(page, 'Ali Khan');
+  await page.goto('/');
+  await page.getByRole('button', { name: 'List an item' }).click();
+  const form = page.getByRole('dialog');
+  await form.locator('input[type=file]').setInputFiles('public/campus.png');
+  await expect(form.locator('img.photo')).toBeVisible();
+  const name = 'Travel diary ' + randomUUID().slice(0, 6);
+  await form.getByLabel('Item name').fill(name);
+  await form.getByLabel('Category').selectOption('Study');
+  await form.getByLabel('Pick-up location').fill('South library');
+  await form.getByLabel('Description').fill('An illustrated travel diary with a hard cover.');
+  await form.getByRole('button', { name: 'Publish listing' }).click();
+  await page.getByText(name, { exact: true }).click();
+  await form.getByRole('button', { name: 'Remove listing' }).click();
+  await form.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(form).toBeHidden();
+  await expect(page.getByText(name, { exact: true })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('searchbox')).toBeVisible();
+  await expect(page.getByText(name, { exact: true })).toHaveCount(0);
+});
+
+test('saved items persist across page reloads until removed', async ({ page }) => {
+  await register(page, 'Arun Patel');
+  await page.goto('/');
+  const save = page.getByRole('button', { name: /^Save Acoustic Guitar/i });
+  const unsave = page.getByRole('button', { name: /^Unsave Acoustic Guitar/i });
+  await save.click();
+  await expect(unsave).toBeVisible();
+  await page.goto('/#saved');
+  await page.reload();
+  await expect(page.getByText(/Acoustic Guitar/i)).toBeVisible();
+  await unsave.click();
+  await expect(page.getByText(/Acoustic Guitar/i)).toHaveCount(0);
+});
+
+test('a late loan response cannot restore a signed-out account', async ({ page }) => {
+  await register(page, 'Neha Roy');
+  await page.goto('/#saved');
+  await expect(page.getByRole('heading', { name: 'Saved items' })).toBeVisible();
+
+  // Let MongoDB answer while signed in, but delay delivery until after logout.
+  const fetched = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  await page.route(
+    '**/api/loans',
+    async (route) => {
+      const response = await route.fetch();
+      fetched.resolve(response);
+      await release.promise;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+
+  await page.getByRole('link', { name: 'Explore' }).click();
+  await expect(await fetched.promise).toBeOK();
+  await page.getByLabel('Account', { exact: true }).click();
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  const signIn = page.getByRole('button', { name: 'Sign in', exact: true });
+  await expect(signIn).toBeVisible();
+
+  const delivered = page.waitForResponse('**/api/loans');
+  release.resolve();
+  await (await delivered).finished();
+  // Exercise a protected action after React has processed the delayed read.
+  await page.getByRole('button', { name: 'List an item' }).click();
+  await expect(page.getByRole('dialog', { name: 'Sign in to CampusKit' })).toBeVisible();
+});
+
+test('a stale reservation can be recovered by choosing new dates, then cancelled', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const other = await browser.newPage({ baseURL });
+  try {
+    await page.goto('/');
+    await page.getByText('Mirrorless Camera', { exact: true }).click();
+    await page.getByRole('button', { name: 'Sign in to reserve' }).click();
+    await page.getByRole('button', { name: 'Kabir' }).click();
+    const reserve = page.getByRole('button', { name: 'Reserve item' });
+    await expect(reserve).toBeEnabled();
+
+    // Another account takes today while Kabir is still choosing dates.
+    await register(other, 'Dev Jain');
+    const catalog = await (await other.request.get('/api/items')).json();
+    const camera = catalog.items.find((item) => item.title === 'Mirrorless Camera');
+    const day = (offset) => new Date(Date.now() + 86400000 * offset).toISOString().slice(0, 10);
+    const booking = await other.request.post('/api/items/' + camera.id + '/bookings', {
+      data: { start: day(0), end: day(0) },
+    });
+    await expect(booking).toBeOK();
+    await reserve.click();
+    await expect(page.getByRole('alert')).toContainText('unavailable');
+    await expect(reserve).toBeDisabled();
+    await page.getByLabel('Pick up', { exact: true }).fill(day(1));
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await reserve.click();
+    await page.getByRole('button', { name: 'View my loans' }).click();
+    await page.getByRole('button', { name: 'Cancel reservation' }).click();
+    await page.getByRole('button', { name: 'Confirm cancel' }).click();
+    await expect(page.getByText('No active loans')).toBeVisible();
+    await page.getByRole('button', { name: 'History' }).click();
+    await expect(page.getByText('Cancelled', { exact: true })).toBeVisible();
+  } finally {
+    await other.close();
+  }
+});
+
+test('mobile visitors can filter by category and create an account', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Music', exact: true }).click();
+  await expect(page.getByText(/Acoustic Guitar/i)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  const modal = page.getByRole('dialog');
+  await modal.getByText('Create account', { exact: true }).click();
+  const user = student('Mira Das');
+  await modal.getByLabel('Full name').fill(user.name);
+  await modal.getByLabel('Email').fill(user.email);
+  await modal.getByLabel('Password').fill(user.password);
+  await modal.getByRole('button', { name: 'Create account' }).click();
+  await expect(modal).toBeHidden();
+  const session = await page.request.get('/api/session');
+  expect((await session.json()).user.email).toBe(user.email);
+});
