@@ -158,7 +158,8 @@ test('a stale reservation can be recovered by choosing new dates, then cancelled
     await reserve.click();
     await expect(page.getByRole('alert')).toContainText('unavailable');
     await expect(reserve).toBeDisabled();
-    await page.getByLabel('Pick up', { exact: true }).fill(day(1));
+    await page.getByRole('button', { name: 'Use these dates' }).click();
+    await expect(page.getByLabel('Pick up', { exact: true })).toHaveValue(day(1));
     await expect(page.getByRole('alert')).toHaveCount(0);
     await reserve.click();
     await page.getByRole('button', { name: 'View my loans' }).click();
@@ -190,4 +191,78 @@ test('mobile visitors can filter by category and create an account', async ({ pa
   await expect(modal).toBeHidden();
   const session = await page.request.get('/api/session');
   expect((await session.json()).user.email).toBe(user.email);
+});
+
+test('on mobile a borrower can accept the next full two-day slot before reserving', async ({
+  page: borrower,
+  browser,
+  baseURL,
+}) => {
+  await borrower.setViewportSize({ width: 390, height: 844 });
+  const owner = await browser.newPage({ baseURL });
+  const other = await browser.newPage({ baseURL });
+  try {
+    await register(owner, 'Ravi Mehta');
+    await register(other, 'Tara Roy');
+    await register(borrower, 'Vina Joshi');
+    const title = 'Trekking tent ' + randomUUID().slice(0, 6);
+    const listing = await owner.request.post('/api/items', {
+      data: {
+        title,
+        category: 'Outdoors',
+        condition: 'Good',
+        image: 'tent',
+        location: 'Sports hall',
+        description: 'Two-person tent with poles and rain cover.',
+      },
+    });
+    await expect(listing).toBeOK();
+    const { item } = await listing.json();
+    const now = Date.now();
+    const day = (offset) => new Date(now + offset * 86_400_000).toISOString().slice(0, 10);
+    // Tomorrow is free for a single day. A two-day trip must skip both bookings.
+    for (const date of [day(0), day(2)]) {
+      const booked = await other.request.post('/api/items/' + item.id + '/bookings', {
+        data: { start: date, end: date },
+      });
+      await expect(booked).toBeOK();
+    }
+
+    await borrower.goto('/');
+    await borrower.getByRole('searchbox').fill(title);
+    await borrower.getByText(title, { exact: true }).click();
+    const dialog = borrower.getByRole('dialog');
+    const pickup = dialog.getByLabel('Pick up', { exact: true });
+    const dropoff = dialog.getByLabel('Return', { exact: true });
+    const reserve = dialog.getByRole('button', { name: 'Reserve item' });
+    await expect(pickup).toHaveValue(day(0));
+    await dropoff.fill(day(1));
+    await expect(reserve).toBeDisabled();
+    const label = (offset) =>
+      new Date(day(offset)).toLocaleDateString('en-GB', {
+        day: 'numeric',
+        month: 'short',
+        timeZone: 'UTC',
+      });
+    await expect(dialog).toContainText(label(3) + ' – ' + label(4));
+    await dialog.getByRole('button', { name: 'Use these dates' }).click();
+    await expect(pickup).toHaveValue(day(3));
+    await expect(dropoff).toHaveValue(day(4));
+    await expect(reserve).toBeEnabled();
+
+    // Accepting a suggestion must leave the final booking decision to the borrower.
+    const myLoans = async () => {
+      const response = await borrower.request.get('/api/loans');
+      await expect(response).toBeOK();
+      return (await response.json()).loans;
+    };
+    expect(await myLoans()).toEqual([]);
+    await reserve.click();
+    await expect(dialog.getByRole('heading', { name: 'Reservation confirmed' })).toBeVisible();
+    expect(await myLoans()).toMatchObject([
+      { itemId: item.id, start: day(3), end: day(4), status: 'reserved' },
+    ]);
+  } finally {
+    await Promise.all([owner.close(), other.close()]);
+  }
 });

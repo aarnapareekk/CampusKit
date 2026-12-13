@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Camera, MapPin, CheckCircle2, Upload, ArrowRight } from 'lucide-react';
+import { CalendarCheck, Camera, MapPin, CheckCircle2, Upload, ArrowRight } from 'lucide-react';
 import { Photo, Dates, DateNote } from './Common';
 import {
   categories,
@@ -8,6 +8,7 @@ import {
   photoData,
   today,
   available,
+  suggestDates,
   validDates,
   lengthInDays,
   period,
@@ -223,6 +224,11 @@ export function ItemDetails({ item, dates, user, book, busy, error, remove, clea
     free = available(item, range);
   const days = lengthInDays(range);
   const overdue = item.busy.some((b) => b.status === 'collected' && b.end < today());
+  const alternative = !mine && !free ? suggestDates(item, range) : null;
+  function changeRange(value) {
+    setRange(value);
+    clearError();
+  }
   return (
     <div className="details">
       <div className="detail-photo">
@@ -272,22 +278,42 @@ export function ItemDetails({ item, dates, user, book, busy, error, remove, clea
           </>
         ) : (
           <>
-            <Dates
-              value={range}
-              onChange={(value) => {
-                setRange(value);
-                clearError();
-              }}
-            />
+            <Dates value={range} onChange={changeRange} disabled={busy} />
             <DateNote />
-            <p className={valid && free ? 'good' : 'error'} aria-live="polite">
-              {!valid
-                ? 'Choose a valid date range.'
-                : !free
-                  ? 'Unavailable for these dates.'
-                  : 'Free to borrow · ' + days + (days === 1 ? ' day' : ' days')}
-            </p>
             {error}
+            <div aria-live="polite">
+              {!valid ? (
+                <p className="error">Choose a valid date range.</p>
+              ) : free ? (
+                <p className="good">
+                  Free to borrow · {days} {days === 1 ? 'day' : 'days'}
+                </p>
+              ) : alternative ? (
+                <div className="suggestion">
+                  <CalendarCheck size={21} aria-hidden="true" />
+                  <div>
+                    <span>
+                      Next available · {days} {days === 1 ? 'day' : 'days'}
+                    </span>
+                    <strong>{period(alternative)}</strong>
+                  </div>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() => changeRange(alternative)}
+                  >
+                    Use these dates
+                  </button>
+                </div>
+              ) : (
+                <p className="error">
+                  {overdue
+                    ? 'Bookings will reopen once the item is returned.'
+                    : 'No later dates fit this duration. Try a shorter loan or an earlier start.'}
+                </p>
+              )}
+            </div>
             <button
               className="primary"
               disabled={!valid || !free || busy}

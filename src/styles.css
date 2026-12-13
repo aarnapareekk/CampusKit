@@ -1195,3 +1195,37 @@ summary {
     transition: none !important;
   }
 }
+
+.suggestion {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: var(--pale);
+  border: 1px solid #d1e4d6;
+  color: var(--green);
+  border-radius: var(--radius);
+  padding: 12px;
+}
+.suggestion div {
+  flex: 1 0 auto;
+  display: grid;
+  gap: 3px;
+}
+.suggestion span {
+  font-size: 12px;
+  font-weight: 650;
+}
+.suggestion strong {
+  font-size: 16px;
+  color: var(--dark);
+}
+.suggestion button {
+  flex: 1 0 auto;
+  padding-inline: 12px;
+}
+@media (max-width: 450px) {
+  .suggestion button {
+    flex-basis: 100%;
+  }
+}

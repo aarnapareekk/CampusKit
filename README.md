@@ -1,12 +1,24 @@
 # CampusKit
 
-CampusKit is a MERN app that lets students borrow equipment from each other.
+CampusKit is a MERN app that lets students lend and borrow equipment for free.
 
-I chose campus lending for this project because some of the most useful things on campus are things you only need once in a while. If I need a camera for a shoot on Friday, I’d like to see who can lend me one that day and where I can pick it up.
+[Watch the 16-second demo](#when-someone-else-books-first) · [Run locally](#run-locally) · [Run the 21 tests](#running-the-tests)
 
-I wanted the catalog to feel welcoming and still be easy to scan on a phone. Each card shows the item, pickup spot and availability. You can browse and check dates before signing in.
+I chose campus lending because a student might need a camera for a single shoot or a projector for one presentation. The same person can borrow a camera today and lend a guitar tomorrow. There are no fees, deposits or points.
+
+I wanted the catalog to be easy to scan on a phone. Each card shows the item, pickup spot and availability. You can check dates before signing in.
 
 ![CampusKit catalog with search, dates and equipment filters](docs/catalog.png)
+
+## When someone else books first
+
+Kabir needs a camera for two days. While he has the listing open, Tara reserves the 13th and the 15th. The 14th is free, but a single day won’t work. CampusKit offers the 16th and 17th together.
+
+![Five steps in the running app showing a booking conflict, the next two available days, confirmation and the owner’s view](docs/booking-demo.webp)
+
+**Use these dates** fills in both fields. Only **Reserve item** creates a booking. If another student takes those dates too, the server checks again and the dialog updates.
+
+The [date search](src/library.js#L60) moves both endpoints forward one day at a time, preserving the requested duration. It stops at the first full opening or the 90-day limit. When a previous borrower is overdue, the app waits for the owner to record the return before suggesting dates.
 
 ## Run locally
 
@@ -41,7 +53,7 @@ Open a normal browser window and a private window so each account has its own se
 3. **Check both screens.** Refresh Kabir’s **Borrowing** tab. He can see the collection, but only Maya can mark the camera returned.
 4. **Finish the loan.** Select **Mark returned** as Maya. After a refresh, both students can find the loan in **History** and the camera is available again.
 
-To try lending something of your own, choose **List an item**. Pick a sample photo or upload a JPG, PNG or WebP file up to 10 MB. The listing appears under **My listings**. The same student can borrow someone else’s camera and lend their own guitar with one account.
+To try lending something of your own, choose **List an item**. Pick a sample photo or upload a JPG, PNG or WebP file up to 10 MB. The listing appears under **My listings**.
 
 The catalog supports search by title or owner and filters for category, condition, pickup location and dates. Sign in to publish, save or reserve an item. Contact links open the visitor’s email application. CampusKit sends no emails.
 
@@ -122,12 +134,13 @@ npm run test:e2e
 
 With desktop Chrome already installed, skip the Chromium download and set `PW_CHROME=1` for the last command. In PowerShell run `$env:PW_CHROME='1'` followed by `npm run test:e2e`.
 
-All 15 tests passed locally on Windows with Node 22.20 and Chrome. If you’re reviewing the code, I’d start with two tests that show what happens when the timing goes wrong.
+All 21 tests passed locally on Windows with Node 22.20 and Chrome. If you’re reviewing the code, I’d start with these three cases.
 
 - **Two people reserve the same item.** The [API test](tests/api.test.js#L157) sends two overlapping requests together. It checks for one `201` and one `409`, then reads the item from MongoDB to confirm it contains exactly one booking.
+- **One day is free but the borrower needs two.** The [mobile test](e2e/campuskit.spec.js#L196) creates two bookings, skips the short gap and verifies that accepting a suggestion leaves the loan list empty until the borrower confirms.
 - **A response arrives after sign-out.** The [browser test](e2e/campuskit.spec.js#L101) holds back a signed-in response until the user logs out. It then releases the response and tries to list an item. The sign-in dialog should still appear. The request counter in [App.jsx](src/App.jsx) stops the old response from restoring the signed-in screen.
 
-The nine API tests run against a separate MongoDB process. The six Playwright tests start their own server on `127.0.0.1:4187` with a temporary database. The suites also cover permissions, date limits, late returns, saved items, photo uploads, mobile signup and demo access.
+The [five calendar tests](tests/availability.test.js) cover short gaps, leap day, overdue equipment and the final day of the booking window. Nine API tests run against a separate MongoDB process. Seven Playwright tests start their own server on `127.0.0.1:4187` with a temporary database. The suites also cover permissions, saved items, photo uploads, mobile signup and demo access.
 
 ## What I’d change before a campus rollout
 

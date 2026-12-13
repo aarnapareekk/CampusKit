@@ -45,21 +45,34 @@ export const nice = (day) =>
 export const period = ({ start, end }) => nice(start) + (start === end ? '' : ' – ' + nice(end));
 export const lengthInDays = ({ start, end }) =>
   1 + (Date.parse(end) - Date.parse(start)) / 86400000;
-export function available(item, dates) {
-  const now = today();
+export function available(item, dates, now = today()) {
   const { start, end } = dates || { start: now, end: now };
   return !item.busy.some(
     (b) => (b.start <= end && b.end >= start) || (b.status === 'collected' && b.end < now),
   );
 }
-export function validDates({ start, end }) {
+export function validDates({ start, end }, now = today()) {
   return (
-    start >= today() &&
-    end >= start &&
-    end <= shift(today(), 90) &&
-    lengthInDays({ start, end }) <= 14
+    start >= now && end >= start && end <= shift(now, 90) && lengthInDays({ start, end }) <= 14
   );
 }
+
+// Only suggest an alternative for a valid request that conflicts with an existing loan.
+// Advancing both endpoints keeps the duration fixed. The 90-day horizon bounds the search.
+export function suggestDates(item, range, now = today()) {
+  if (!validDates(range, now) || available(item, range, now)) return null;
+  if (item.busy.some((b) => b.status === 'collected' && b.end < now)) return null;
+
+  const last = shift(now, 90);
+  for (let offset = 1; offset <= 90; offset++) {
+    const end = shift(range.end, offset);
+    if (end > last) break;
+    const candidate = { start: shift(range.start, offset), end };
+    if (available(item, candidate, now)) return candidate;
+  }
+  return null;
+}
+
 export const initials = (name) =>
   name
     .split(/\s+/)

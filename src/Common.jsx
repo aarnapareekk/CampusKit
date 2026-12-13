@@ -52,7 +52,7 @@ export function Modal({ children, close, wide = false, busy }) {
   );
 }
 
-export function Dates({ value, onChange }) {
+export function Dates({ value, onChange, disabled = false }) {
   const first = today(),
     last = shift(first, 90);
   const limit = shift(value.start || first, 13);
@@ -62,6 +62,7 @@ export function Dates({ value, onChange }) {
         Pick up
         <input
           type="date"
+          disabled={disabled}
           required
           value={value.start}
           min={first}
@@ -78,6 +79,7 @@ export function Dates({ value, onChange }) {
         Return
         <input
           type="date"
+          disabled={disabled}
           required
           value={value.end}
           min={value.start || first}
@@ -108,7 +110,11 @@ export function Grid({ items, user, open, toggleSave, busy, dates }) {
               </span>
               <span className={'availability ' + (free ? '' : 'away')}>
                 <i />
-                {free ? (dates ? 'Available ' + period(dates) : 'Available now') : 'On loan today'}
+                {free
+                  ? dates
+                    ? 'Available ' + period(dates)
+                    : 'Available now'
+                  : 'Unavailable today'}
               </span>
             </button>
             <button
