@@ -7,8 +7,16 @@ export const today = () => new Date().toISOString().slice(0, 10);
 const period = z.strictObject({
   start: z.iso.date('Choose a valid start date.'),
   end: z.iso.date('Choose a valid end date.'),
+  idPledgeAccepted: z.literal(true, 'Accept the ID card pledge to reserve this item.'),
 });
-const transition = z.strictObject({ status: z.enum(['collected', 'returned', 'cancelled']) });
+const transition = z.union([
+  z.strictObject({
+    status: z.enum(['collected', 'returned']),
+    handoverConfirmed: z.literal(true).optional(),
+  }),
+  z.strictObject({ status: z.literal('cancelled') }),
+  z.strictObject({ pledgeReturned: z.literal(true) }),
+]);
 const conflict = 'The booking has changed. Refresh your loans and try again.';
 
 // An uncollected reservation expires after its final day. The calendar stays
@@ -44,6 +52,8 @@ async function list(req, res) {
         start: b.start,
         end: b.end,
         status: statusOn(b, day),
+        idPledgeAccepted: b.idPledgeAccepted,
+        pledgeReturned: b.pledgeReturned,
         borrower: contact(b.borrower),
         owner: contact(item.owner),
       })),
@@ -53,7 +63,7 @@ async function list(req, res) {
 }
 
 async function reserve(req, res) {
-  const { start, end } = period.parse(req.body);
+  const { start, end, idPledgeAccepted } = period.parse(req.body);
   const day = today();
   if (
     start < day ||
@@ -88,7 +98,11 @@ async function reserve(req, res) {
       owner: { $ne: req.user._id },
       bookings: { $not: { $elemMatch: blocked } },
     },
-    { $push: { bookings: { borrower: req.user._id, start, end, status: 'reserved' } } },
+    {
+      $push: {
+        bookings: { borrower: req.user._id, start, end, idPledgeAccepted, status: 'reserved' },
+      },
+    },
     { runValidators: true },
   );
   if (!result.modifiedCount)
@@ -96,12 +110,40 @@ async function reserve(req, res) {
   res.status(201).json({ ok: true });
 }
 
+// The borrower can confirm receipt even after the lender has archived the listing.
+async function acknowledgePledge(item, booking, user, res) {
+  if (!booking.borrower.equals(user._id)) {
+    return res
+      .status(403)
+      .json({ error: 'Only the borrower can confirm getting their ID card back.' });
+  }
+  const match = {
+    _id: booking._id,
+    borrower: user._id,
+    status: 'returned',
+    idPledgeAccepted: true,
+    pledgeReturned: { $ne: true },
+  };
+  const result = await Item.updateOne(
+    { _id: item._id, bookings: { $elemMatch: match } },
+    { $set: { 'bookings.$.pledgeReturned': true } },
+  );
+  if (!result.modifiedCount) {
+    return res
+      .status(409)
+      .json({ error: 'There is no pending ID card confirmation for this loan.' });
+  }
+  res.json({ ok: true });
+}
+
 async function changeStatus(req, res) {
-  const { status } = transition.parse(req.body);
-  const target = { _id: req.params.id, archived: false };
+  const { status, handoverConfirmed, pledgeReturned } = transition.parse(req.body);
+  const target = { _id: req.params.id };
+  if (!pledgeReturned) target.archived = false;
   const item = await Item.findOne(target).select('owner bookings');
   const booking = item?.bookings.id(req.params.bookingId);
   if (!booking) return res.status(404).json({ error: 'Booking not found.' });
+  if (pledgeReturned) return acknowledgePledge(item, booking, req.user, res);
   const owner = item.owner.equals(req.user._id);
   const borrower = booking.borrower.equals(req.user._id);
   if (!owner && !(borrower && status === 'cancelled')) {
@@ -112,6 +154,16 @@ async function changeStatus(req, res) {
   if (statusOn(booking, day) !== expected) return res.status(409).json({ error: conflict });
   if (status === 'collected' && booking.start > day) {
     return res.status(409).json({ error: 'Collection starts on the first booked day.' });
+  }
+  // The lender confirms each physical exchange. The API accepts no card details.
+  const confirmationRequired = booking.idPledgeAccepted && status !== 'cancelled';
+  if (confirmationRequired && !handoverConfirmed) {
+    return res
+      .status(400)
+      .json({ error: 'Confirm the ID card handover before updating this loan.' });
+  }
+  if (!confirmationRequired && handoverConfirmed) {
+    return res.status(400).json({ error: 'This loan does not require a handover confirmation.' });
   }
   // A late return can overlap a later reservation. Never hand out one item twice.
   if (status === 'collected') {

@@ -59,7 +59,7 @@ button {
 }
 button:disabled {
   opacity: 0.55;
-  cursor: wait;
+  cursor: not-allowed;
 }
 a {
   color: inherit;
@@ -641,6 +641,7 @@ dialog::backdrop {
 .check input {
   width: 18px;
   height: 18px;
+  flex: none;
   min-height: auto;
   accent-color: var(--green);
 }
@@ -708,6 +709,29 @@ p.error {
   padding: 12px 0;
   gap: 10px;
   overflow-wrap: anywhere;
+}
+.pickup-terms,
+.handover {
+  background: #fbf6e9;
+  border: 1px solid #ebdfc5;
+  border-radius: 12px;
+  color: #60451a;
+  display: grid;
+  gap: 7px;
+  padding: 14px 16px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.pickup-terms p {
+  color: #5f523e;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.pickup-terms .check {
+  border-top: 1px solid #eadfc9;
+  padding-top: 11px;
+  margin-top: 4px;
+  color: var(--text);
 }
 .confirmed {
   justify-items: center;
@@ -812,6 +836,32 @@ summary {
   font-weight: 700;
   text-decoration: underline;
 }
+.loaninfo .pickup-note {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: 7px;
+  max-width: 46ch;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--green);
+}
+.pickup-note svg {
+  margin-top: 2px;
+}
+.handover {
+  margin-left: auto;
+  width: min(330px, 100%);
+  flex-shrink: 0;
+  gap: 12px;
+}
+.handover .row {
+  flex-wrap: wrap;
+}
+.handover button {
+  flex: 1 0 auto;
+  padding-inline: 12px;
+}
 .actions {
   margin-left: auto;
   gap: 16px;
@@ -913,8 +963,10 @@ summary {
     gap: 14px;
     flex-wrap: wrap;
   }
-  .actions {
+  .actions,
+  .handover {
     margin-left: 0;
+    justify-content: flex-start;
   }
 }
 @media (max-width: 780px) {
@@ -1146,6 +1198,10 @@ summary {
   }
   .actions {
     gap: 12px;
+    width: 100%;
+  }
+  .handover {
+    width: 100%;
   }
   footer {
     font-size: 11px;

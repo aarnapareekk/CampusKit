@@ -2,17 +2,17 @@
 
 CampusKit is a MERN app that lets students lend and borrow equipment for free.
 
-[Watch the 16-second demo](#when-someone-else-books-first) · [Run locally](#run-locally) · [Run the 21 tests](#running-the-tests)
+[Watch the 16-second demo](#when-someone-else-books-first) · [Run locally](#run-locally) · [Run the 25 tests](#running-the-tests)
 
-I chose campus lending because a student might need a camera for a single shoot or a projector for one presentation. The same person can borrow a camera today and lend a guitar tomorrow. There are no fees, deposits or points.
+I chose campus lending because a student might need a camera for a single shoot or a projector for one presentation. But if I were lending my own camera to someone I’d never met, a date on a calendar wouldn’t be enough.
 
-I wanted the catalog to be easy to scan on a phone. Each card shows the item, pickup spot and availability. You can check dates before signing in.
+I wanted to keep borrowing free, so I chose a simple exchange. The borrower leaves a nonessential ID card, such as a club ID, at pickup. They get it back when they return the gear. The app tracks each person’s confirmation without asking for a photo or number from the card.
 
 ![CampusKit catalog with search, dates and equipment filters](docs/catalog.png)
 
 ## When someone else books first
 
-Kabir needs a camera for two days. While he has the listing open, Tara reserves the 13th and the 15th. The 14th is free, but a single day won’t work. CampusKit offers the 16th and 17th together.
+Kabir needs a camera for two days. While he has the listing open, Tara reserves the 14th and the 16th. The 15th is free, but a single day won’t work. CampusKit offers the 17th and 18th together.
 
 ![Five steps in the running app showing a booking conflict, the next two available days, confirmation and the owner’s view](docs/booking-demo.webp)
 
@@ -48,10 +48,12 @@ Open a normal browser window and a private window so each account has its own se
 | Kabir Shah | `kabir@example.test` | `CampusKit42` | Borrows the camera |
 | Maya Rao | `maya@example.test` | `CampusKit42` | Owns the camera |
 
-1. **Reserve as Kabir.** Search for the camera, tap the heart and open the listing from **Saved**. Choose today for both dates, reserve it and open **My loans**.
-2. **Hand it over as Maya.** Open **My loans → Lending**. If the page was already open, select **Refresh**. When Kabir picks up the camera, select **Mark collected**.
-3. **Check both screens.** Refresh Kabir’s **Borrowing** tab. He can see the collection, but only Maya can mark the camera returned.
-4. **Finish the loan.** Select **Mark returned** as Maya. After a refresh, both students can find the loan in **History** and the camera is available again.
+1. **Reserve as Kabir.** Search for the camera, tap the heart and open the listing from **Saved**. Choose today for both dates. Agree to leave a card, select **Reserve item** and open **My loans**. For the demo, simulate the exchange without using any real ID.
+2. **Hand it over as Maya.** Open **My loans → Lending** and refresh if needed. Select **Mark collected → Confirm pickup** once Maya has the card and Kabir has the camera.
+3. **Exchange them back.** When Maya gets the camera back and returns the card, select **Mark returned → Confirm return**. The camera is available again.
+4. **Finish as Kabir.** Refresh **Borrowing**. Kabir still has one action under **Active**. Select **Got my ID card back** and check **History**. Both students can now see the completed exchange.
+
+I kept the two return confirmations separate because Kabir might forget to reopen the app. The next student can borrow the camera as soon as Maya records its return. Kabir can still confirm receipt even if Maya has since removed the listing.
 
 To try lending something of your own, choose **List an item**. Pick a sample photo or upload a JPG, PNG or WebP file up to 10 MB. The listing appears under **My listings**.
 
@@ -59,7 +61,7 @@ The catalog supports search by title or owner and filters for category, conditio
 
 [Reservation dialog](docs/details.png) · [Mobile catalog](docs/catalog-390.png) · [Artwork credits](docs/Art-credits.md)
 
-![Owner tracking an upcoming handover and an item awaiting return](docs/lending.png)
+![The lender confirms getting a projector back and returning the borrower’s card](docs/lending.png)
 
 ## What happens if the camera comes back late?
 
@@ -69,7 +71,7 @@ Say Kabir has booked the camera for Friday. On Friday morning, Thursday’s borr
 
 The [loan](server/loans.js) and [listing](server/catalog.js) routes enforce the following rules.
 
-- Either person can cancel before pickup. Only the owner can confirm pickup or return.
+- Either person can cancel before pickup. Only the owner can record the gear changing hands. Only the borrower can acknowledge receiving their card back. Existing loans made before this feature keep their original terms.
 - If nobody collects an item, its reservation appears cancelled after the last booked day. If someone collects it and misses the return date, new reservations are blocked until the owner records the return.
 - A loan lasts 1–14 calendar days and must end within 90 days. Both endpoints count, so choosing today twice gives a one-day loan. Dates use UTC.
 - Students cannot reserve their own items. Owners can remove a listing once all active loans are resolved. The app archives it, clears saved references and keeps past loans in each participant’s history.
@@ -117,9 +119,9 @@ All paths below use the `/api` prefix. POST, PATCH and PUT payloads use JSON.
 | POST /register · POST /login · POST /logout | Register with name, email and password, authenticate or revoke a session |
 | GET /items · POST /items · DELETE /items/:id | Browse, list or archive gear |
 | PUT /saved/:itemId | Set the desired saved state with `{"saved":true}` or `false` in the saved field |
-| POST /items/:id/bookings | Reserve with `start` and `end` in YYYY-MM-DD format |
+| POST /items/:id/bookings | Reserve with `start` and `end` in YYYY-MM-DD format and `idPledgeAccepted: true` |
 | GET /loans | The member's borrowing and lending records |
-| PATCH /items/:id/bookings/:bookingId | Set `status` to `collected`, `returned` or `cancelled` |
+| PATCH /items/:id/bookings/:bookingId | Owner sends `status` of `collected` or `returned` with `handoverConfirmed: true` for new loans. Either party can send `{"status":"cancelled"}` before pickup. The borrower sends `{"pledgeReturned":true}` after return. |
 
 A successful create returns 201. Invalid data returns 400, a missing session 401, denied actions 403, missing records 404 and conflicting changes 409. Errors use a JSON `error` field. Large bodies and excessive requests return 413 and 429 respectively.
 
@@ -134,15 +136,18 @@ npm run test:e2e
 
 With desktop Chrome already installed, skip the Chromium download and set `PW_CHROME=1` for the last command. In PowerShell run `$env:PW_CHROME='1'` followed by `npm run test:e2e`.
 
-All 21 tests passed locally on Windows with Node 22.20 and Chrome. If you’re reviewing the code, I’d start with these three cases.
+All 25 tests passed locally on Windows with Node 22.20 and Chrome. These are the cases I’d start with.
 
-- **Two people reserve the same item.** The [API test](tests/api.test.js#L157) sends two overlapping requests together. It checks for one `201` and one `409`, then reads the item from MongoDB to confirm it contains exactly one booking.
-- **One day is free but the borrower needs two.** The [mobile test](e2e/campuskit.spec.js#L196) creates two bookings, skips the short gap and verifies that accepting a suggestion leaves the loan list empty until the borrower confirms.
-- **A response arrives after sign-out.** The [browser test](e2e/campuskit.spec.js#L101) holds back a signed-in response until the user logs out. It then releases the response and tries to list an item. The sign-in dialog should still appear. The request counter in [App.jsx](src/App.jsx) stops the old response from restoring the signed-in screen.
+- **Two people reserve the same item.** The [API test](tests/api.test.js#L160) sends two overlapping requests together. It checks for one `201` and one `409`, then reads the item from MongoDB to confirm it contains exactly one booking.
+- **One day is free but the borrower needs two.** The [mobile test](e2e/campuskit.spec.js#L213) creates two bookings, skips the short gap and verifies that accepting a suggestion leaves the loan list empty until the borrower confirms.
+- **The ID card is handed back in person.** A [phone-sized browser test](e2e/campuskit.spec.js#L289) checks that the reservation sends only two dates and a yes/no agreement. [API tests](tests/api.test.js#L316) reject extra card details, a lender trying to confirm on the borrower’s behalf and a duplicate receipt.
+- **A response arrives after sign-out.** The [browser test](e2e/campuskit.spec.js#L116) holds back a signed-in response until the user logs out. It then releases the response and tries to list an item. The sign-in dialog should still appear. The request counter in [App.jsx](src/App.jsx) stops the old response from restoring the signed-in screen.
 
-The [five calendar tests](tests/availability.test.js) cover short gaps, leap day, overdue equipment and the final day of the booking window. Nine API tests run against a separate MongoDB process. Seven Playwright tests start their own server on `127.0.0.1:4187` with a temporary database. The suites also cover permissions, saved items, photo uploads, mobile signup and demo access.
+The [five calendar tests](tests/availability.test.js) cover short gaps, leap day, overdue equipment and the final day of the booking window. Twelve API tests run against a separate MongoDB process. Eight Playwright tests use their own server on `127.0.0.1:4187` with a temporary database. The suites also cover permissions, saved items, photo uploads, mobile signup and demo access.
 
 ## What I’d change before a campus rollout
+
+**Test the exchange with a club.** A card can get lost and some students may have no spare card. Keep government IDs and access cards with their owners. CampusKit records what each person confirms. It cannot verify an exchange, resolve a dispute or cover damage. I’d ask a club to pilot the flow with low-cost equipment and club-issued loan cards before considering more expensive gear.
 
 **Privacy comes first.** The demo accounts are shared, so keep personal details out of them. Before using CampusKit with real students, I’d disable the demo accounts, verify campus identities and review how long contact details should stay visible in loan history. Setting `DEMO=false` blocks demo access and hides seeded listings while preserving history.
 

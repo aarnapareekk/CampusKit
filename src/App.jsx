@@ -151,10 +151,10 @@ export default function App() {
     });
   }
   const item = items.find((i) => i.id === modal?.id);
-  function reserve(range) {
+  function reserve(range, idPledgeAccepted) {
     if (!user) return protect({ ...modal, dates: range });
     perform(async () => {
-      await api('/items/' + item.id + '/bookings', 'POST', range);
+      await api('/items/' + item.id + '/bookings', 'POST', { ...range, idPledgeAccepted });
       show({ type: 'confirmed', item, range });
       await refresh();
     });
@@ -167,10 +167,12 @@ export default function App() {
       await refresh();
     });
   }
-  function update(loan, status) {
+  function update(loan, change) {
     perform(async () => {
-      await api('/items/' + loan.itemId + '/bookings/' + loan.id, 'PATCH', { status });
-      setToast('Loan ' + status);
+      await api('/items/' + loan.itemId + '/bookings/' + loan.id, 'PATCH', change);
+      setToast(
+        change.pledgeReturned ? 'ID card returned · Moved to History' : 'Loan ' + change.status,
+      );
       await refresh();
     });
   }

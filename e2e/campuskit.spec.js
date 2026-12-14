@@ -11,7 +11,11 @@ async function register(page, name) {
   await expect(response).toBeOK();
 }
 
-test('a borrower reserves gear and sees the return recorded by its owner', async ({
+function pledge(page) {
+  return page.getByRole('checkbox', { name: /leave an ID card at pickup/i });
+}
+
+test('the lender records the return and the borrower confirms receiving their ID card', async ({
   page: borrower,
   browser,
   baseURL,
@@ -39,6 +43,7 @@ test('a borrower reserves gear and sees the return recorded by its owner', async
     const today = new Date().toISOString().slice(0, 10);
     await expect(borrower.getByLabel('Pick up', { exact: true })).toHaveValue(today);
     await expect(borrower.getByLabel('Return', { exact: true })).toHaveValue(today);
+    await pledge(borrower).check();
     await borrower.getByRole('button', { name: 'Reserve item' }).click();
     await expect(borrower.getByRole('heading', { name: 'Reservation confirmed' })).toBeVisible();
     await borrower.getByRole('button', { name: 'View my loans' }).click();
@@ -49,11 +54,21 @@ test('a borrower reserves gear and sees the return recorded by its owner', async
     await owner.getByRole('button', { name: /Lending/i }).click();
     await expect(owner.getByText(title, { exact: true })).toBeVisible();
     await owner.getByRole('button', { name: 'Mark collected' }).click();
+    await owner.getByRole('button', { name: 'Go back' }).click();
+    await expect(owner.getByText('Reserved', { exact: true })).toBeVisible();
+    await owner.getByRole('button', { name: 'Mark collected' }).click();
+    await owner.getByRole('button', { name: 'Confirm pickup' }).click();
     await owner.getByRole('button', { name: 'Mark returned' }).click();
+    await owner.getByRole('button', { name: 'Confirm return' }).click();
     await expect(owner.getByText(title, { exact: true })).toHaveCount(0);
     await owner.getByRole('button', { name: 'History' }).click();
     await expect(owner.getByText('Returned', { exact: true })).toBeVisible();
+    await expect(owner.getByRole('button', { name: /got my ID card back/i })).toHaveCount(0);
+
     await borrower.reload();
+    await expect(borrower.getByText(title, { exact: true })).toBeVisible();
+    await borrower.getByRole('button', { name: /got my ID card back/i }).click();
+    await expect(borrower.getByText(title, { exact: true })).toHaveCount(0);
     await borrower.getByRole('button', { name: 'History' }).click();
     await expect(borrower.getByText('Returned', { exact: true })).toBeVisible();
   } finally {
@@ -144,6 +159,7 @@ test('a stale reservation can be recovered by choosing new dates, then cancelled
     await page.getByRole('button', { name: 'Sign in to reserve' }).click();
     await page.getByRole('button', { name: 'Kabir' }).click();
     const reserve = page.getByRole('button', { name: 'Reserve item' });
+    await pledge(page).check();
     await expect(reserve).toBeEnabled();
 
     // Another account takes today while Kabir is still choosing dates.
@@ -152,7 +168,7 @@ test('a stale reservation can be recovered by choosing new dates, then cancelled
     const camera = catalog.items.find((item) => item.title === 'Mirrorless Camera');
     const day = (offset) => new Date(Date.now() + 86400000 * offset).toISOString().slice(0, 10);
     const booking = await other.request.post('/api/items/' + camera.id + '/bookings', {
-      data: { start: day(0), end: day(0) },
+      data: { start: day(0), end: day(0), idPledgeAccepted: true },
     });
     await expect(booking).toBeOK();
     await reserve.click();
@@ -161,6 +177,7 @@ test('a stale reservation can be recovered by choosing new dates, then cancelled
     await page.getByRole('button', { name: 'Use these dates' }).click();
     await expect(page.getByLabel('Pick up', { exact: true })).toHaveValue(day(1));
     await expect(page.getByRole('alert')).toHaveCount(0);
+    await pledge(page).check();
     await reserve.click();
     await page.getByRole('button', { name: 'View my loans' }).click();
     await page.getByRole('button', { name: 'Cancel reservation' }).click();
@@ -223,7 +240,7 @@ test('on mobile a borrower can accept the next full two-day slot before reservin
     // Tomorrow is free for a single day. A two-day trip must skip both bookings.
     for (const date of [day(0), day(2)]) {
       const booked = await other.request.post('/api/items/' + item.id + '/bookings', {
-        data: { start: date, end: date },
+        data: { start: date, end: date, idPledgeAccepted: true },
       });
       await expect(booked).toBeOK();
     }
@@ -248,6 +265,8 @@ test('on mobile a borrower can accept the next full two-day slot before reservin
     await dialog.getByRole('button', { name: 'Use these dates' }).click();
     await expect(pickup).toHaveValue(day(3));
     await expect(dropoff).toHaveValue(day(4));
+    await expect(reserve).toBeDisabled();
+    await pledge(borrower).check();
     await expect(reserve).toBeEnabled();
 
     // Accepting a suggestion must leave the final booking decision to the borrower.
@@ -265,4 +284,49 @@ test('on mobile a borrower can accept the next full two-day slot before reservin
   } finally {
     await Promise.all([owner.close(), other.close()]);
   }
+});
+
+test('mobile borrowers agree to leave a card in person and can cancel before pickup', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  const title = 'Campus Bicycle';
+  await page.getByText(title, { exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText(/ID card/i);
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+  await dialog.getByRole('button', { name: /sign in to reserve/i }).click();
+  await dialog.getByRole('button', { name: /Maya/i }).click();
+
+  const reserve = dialog.getByRole('button', { name: /reserve item/i });
+  await expect(pledge(page)).not.toBeChecked();
+  await expect(reserve).toBeDisabled();
+  await expect(
+    dialog.locator('input:not([type=date]):not([type=checkbox]), textarea, select'),
+  ).toHaveCount(0);
+  await pledge(page).check();
+  await expect(reserve).toBeEnabled();
+  await pledge(page).uncheck();
+  await expect(reserve).toBeDisabled();
+  await pledge(page).check();
+
+  // Only the dates and the agreement should be sent. No details from the card.
+  const today = new Date().toISOString().slice(0, 10);
+  const request = page.waitForRequest('**/api/items/*/bookings');
+  await reserve.click();
+  expect((await request).postDataJSON()).toEqual({
+    start: today,
+    end: today,
+    idPledgeAccepted: true,
+  });
+  await dialog.getByRole('button', { name: /view my loans/i }).click();
+
+  const row = page.getByRole('article').filter({ has: page.getByText(title, { exact: true }) });
+  await row.getByRole('button', { name: /cancel reservation/i }).click();
+  await row.getByRole('button', { name: /confirm cancel/i }).click();
+  await expect(row).toHaveCount(0);
+  await page.getByRole('button', { name: /history/i }).click();
+  await expect(row).toContainText(/cancelled/i);
+  await expect(row.getByRole('button', { name: /got my ID card back/i })).toHaveCount(0);
 });

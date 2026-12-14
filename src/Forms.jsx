@@ -1,5 +1,13 @@
 import { useState } from 'react';
-import { CalendarCheck, Camera, MapPin, CheckCircle2, Upload, ArrowRight } from 'lucide-react';
+import {
+  CalendarCheck,
+  Camera,
+  MapPin,
+  CheckCircle2,
+  Upload,
+  ArrowRight,
+  IdCard,
+} from 'lucide-react';
 import { Photo, Dates, DateNote } from './Common';
 import {
   categories,
@@ -208,6 +216,7 @@ export function Listing({ submit, busy, error }) {
           placeholder="What’s included? Mention any quirks or wear."
         />
       </label>
+      <PickupTerms owner />
       {error}
       <button className="primary" disabled={busy || reading}>
         {busy ? 'Publishing…' : 'Publish listing'}
@@ -216,9 +225,38 @@ export function Listing({ submit, busy, error }) {
   );
 }
 
+function PickupTerms({ owner, accepted, onAccept, busy }) {
+  return (
+    <div className="pickup-terms">
+      <div className="row">
+        <IdCard size={21} aria-hidden="true" />
+        <strong>ID card required at pickup</strong>
+      </div>
+      <p id="pickup-terms">
+        {owner
+          ? 'Hold a nonessential card, such as a club ID, until the borrower returns your gear. Never copy or photograph it.'
+          : 'Leave a nonessential card, such as a club ID, with the lender until you return the gear. Keep government IDs and access cards with you.'}
+      </p>
+      {onAccept && (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={accepted}
+            disabled={busy}
+            aria-describedby="pickup-terms"
+            onChange={(e) => onAccept(e.target.checked)}
+          />
+          I’ll leave an ID card at pickup
+        </label>
+      )}
+    </div>
+  );
+}
+
 export function ItemDetails({ item, dates, user, book, busy, error, remove, clearError }) {
   const [range, setRange] = useState(dates || { start: today(), end: today() });
   const [confirm, setConfirm] = useState(false);
+  const [idPledgeAccepted, setIdPledgeAccepted] = useState(false);
   const mine = item.owner.id === user?.id;
   const valid = validDates(range),
     free = available(item, range);
@@ -257,6 +295,7 @@ export function ItemDetails({ item, dates, user, book, busy, error, remove, clea
         )}
         {mine ? (
           <>
+            <PickupTerms owner />
             {error}
             {confirm ? (
               <>
@@ -280,6 +319,11 @@ export function ItemDetails({ item, dates, user, book, busy, error, remove, clea
           <>
             <Dates value={range} onChange={changeRange} disabled={busy} />
             <DateNote />
+            <PickupTerms
+              accepted={idPledgeAccepted}
+              onAccept={user ? setIdPledgeAccepted : undefined}
+              busy={busy}
+            />
             {error}
             <div aria-live="polite">
               {!valid ? (
@@ -316,8 +360,8 @@ export function ItemDetails({ item, dates, user, book, busy, error, remove, clea
             </div>
             <button
               className="primary"
-              disabled={!valid || !free || busy}
-              onClick={() => book(range)}
+              disabled={!valid || !free || busy || (!!user && !idPledgeAccepted)}
+              onClick={() => book(range, idPledgeAccepted)}
             >
               {busy ? 'Please wait…' : user ? 'Reserve item' : 'Sign in to reserve'}
             </button>
@@ -338,6 +382,9 @@ export function Confirmed({ item, range, view }) {
       </p>
       <p>
         Meet {item.owner.name} at {item.location}. You’ll find their contact in My loans.
+      </p>
+      <p className="row good">
+        <IdCard size={20} aria-hidden="true" /> Bring your ID card for the exchange.
       </p>
       <button className="primary" onClick={view}>
         View my loans

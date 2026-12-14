@@ -59,7 +59,7 @@ export default function Explore({ grid, filters, update }) {
         <h1>
           Borrow more, <em>buy less.</em>
         </h1>
-        <p>Find and share everyday gear with students on campus.</p>
+        <p>Borrow gear for free. Leave an ID card until you return it.</p>
         <div className="searchbar">
           <Search size={20} className="searchicon" />
           <input

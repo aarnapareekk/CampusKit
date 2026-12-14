@@ -40,6 +40,9 @@ const booking = new Schema(
     borrower: userRef,
     start: { type: String, required: true },
     end: { type: String, required: true },
+    // Older loans have no agreement. Every new reservation requires explicit acceptance.
+    idPledgeAccepted: { type: Boolean, default: false },
+    pledgeReturned: { type: Boolean, default: false },
     status: {
       type: String,
       required: true,

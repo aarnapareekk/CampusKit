@@ -12,6 +12,9 @@ let db, server, base;
 const password = 'testing-123!';
 const date = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
 const range = (a, b) => ({ start: date(a), end: date(b) });
+const reservation = (a, b) => ({ ...range(a, b), idPledgeAccepted: true });
+const collect = { status: 'collected', handoverConfirmed: true };
+const giveBack = { status: 'returned', handoverConfirmed: true };
 const gear = {
   title: 'Pocket projector',
   description: 'HDMI cable included.',
@@ -138,20 +141,20 @@ test('saved items are private, idempotent, and removed when the owner archives',
 test('date limits, no self-booking, inclusive endpoints and adjacent availability', async () => {
   const { owner, book } = await listing();
   const { request } = await student();
-  await owner(book, 'POST', range(0, 0), 403);
+  await owner(book, 'POST', reservation(0, 0), 403);
   for (const invalid of [
-    range(-1, 0),
-    range(2, 1),
-    range(0, 14),
-    range(90, 91),
-    { ...range(0, 1), start: '2026-02-30' },
-    { ...range(1, 1), status: 'returned' },
+    reservation(-1, 0),
+    reservation(2, 1),
+    reservation(0, 14),
+    reservation(90, 91),
+    { ...reservation(0, 1), start: '2026-02-30' },
+    { ...reservation(1, 1), status: 'returned' },
   ])
     await request(book, 'POST', invalid, 400);
-  await request(book, 'POST', range(0, 13), 201);
-  await request(book, 'POST', range(13, 14), 409);
-  await request(book, 'POST', range(14, 14), 201);
-  await request(book, 'POST', range(90, 90), 201);
+  await request(book, 'POST', reservation(0, 13), 201);
+  await request(book, 'POST', reservation(13, 14), 409);
+  await request(book, 'POST', reservation(14, 14), 201);
+  await request(book, 'POST', reservation(90, 90), 201);
 });
 
 test('a single concurrent request wins and unrelated students cannot see contacts', async () => {
@@ -165,8 +168,8 @@ test('a single concurrent request wins and unrelated students cannot see contact
       body: JSON.stringify(dates),
     });
   const responses = await Promise.all([
-    reserve(await a.request('/session'), range(2, 5)),
-    reserve(await b.request('/session'), range(4, 6)),
+    reserve(await a.request('/session'), reservation(2, 5)),
+    reserve(await b.request('/session'), reservation(4, 6)),
   ]);
   assert.deepEqual(responses.map((r) => r.status).sort(), [201, 409]);
   assert.equal((await Item.findById(item.id)).bookings.length, 1);
@@ -179,30 +182,30 @@ test('a single concurrent request wins and unrelated students cannot see contact
   assert.equal(loans.length, 1);
   const path = book + '/' + loans[0].id;
   await loser.request(path, 'PATCH', { status: 'cancelled' }, 403);
-  await owner(path, 'PATCH', { status: 'collected' }, 409);
+  await owner(path, 'PATCH', collect, 409);
   await owner(path, 'PATCH', { status: 'cancelled' });
-  await loser.request(book, 'POST', range(2, 5), 201);
+  await loser.request(book, 'POST', reservation(2, 5), 201);
   assert.equal((await loser.request('/loans')).loans.length, 1);
 });
 
 test('borrower cancellation, handover permissions, early return and retained history', async () => {
   const { owner, user, book, item, path } = await listing();
   const { request, user: borrower } = await student();
-  await request(book, 'POST', range(0, 0), 201);
+  await request(book, 'POST', reservation(0, 0), 201);
   const original = (await request('/loans')).loans[0];
   assert.equal(original.owner.email, user.email);
   assert.equal(original.borrower.email, borrower.email);
   await request(book + '/' + original.id, 'PATCH', { status: 'cancelled' });
-  await request(book, 'POST', range(0, 1), 201);
+  await request(book, 'POST', reservation(0, 1), 201);
   await owner(path, 'DELETE', undefined, 409);
   const active = (await owner('/loans')).loans.find((l) => l.status === 'reserved');
   const update = book + '/' + active.id;
-  await request(update, 'PATCH', { status: 'collected' }, 403);
-  await owner(update, 'PATCH', { status: 'returned' }, 409);
-  await owner(update, 'PATCH', { status: 'collected' });
+  await request(update, 'PATCH', collect, 403);
+  await owner(update, 'PATCH', giveBack, 409);
+  await owner(update, 'PATCH', collect);
   await request(update, 'PATCH', { status: 'cancelled' }, 409);
   await owner(path, 'DELETE', undefined, 409);
-  await owner(update, 'PATCH', { status: 'returned' });
+  await owner(update, 'PATCH', giveBack);
   assert.deepEqual((await request('/items')).items.find((i) => i.id === item.id).busy, []);
   await owner(path, 'DELETE');
   assert.deepEqual((await request('/loans')).loans.map((l) => l.status).sort(), [
@@ -226,11 +229,11 @@ test('past reservations expire, but an overdue item stays unavailable until retu
   });
   const { loans } = await request('/loans');
   assert.equal(loans.filter((l) => l.status === 'cancelled').length, 1);
-  await request(book, 'POST', range(0, 0), 409);
+  await request(book, 'POST', reservation(0, 0), 409);
   await owner(book + '/' + loans.find((l) => l.status === 'collected').id, 'PATCH', {
     status: 'returned',
   });
-  await request(book, 'POST', range(0, 0), 201);
+  await request(book, 'POST', reservation(0, 0), 201);
 });
 
 test('turning off demos blocks existing sessions, demo logins and orphan bookings', async (t) => {
@@ -262,7 +265,7 @@ test('turning off demos blocks existing sessions, demo logins and orphan booking
   await demo('/register', 'POST', { name: 'Kabir', email: 'KABIR@example.test', password }, 409);
   assert.deepEqual((await member.request('/session')).user, member.user);
   assert.ok(!(await member.request('/items')).items.some((i) => i.id === item.id));
-  await member.request('/items/' + item.id + '/bookings', 'POST', range(0, 1), 404);
+  await member.request('/items/' + item.id + '/bookings', 'POST', reservation(0, 1), 404);
   await member.request('/saved/' + item.id, 'PUT', { saved: true }, 404);
 });
 
@@ -270,7 +273,7 @@ test('an overdue loan blocks a later handover until the previous return is recor
   const { owner, item, book } = await listing();
   const first = await student();
   const next = await student();
-  await next.request(book, 'POST', range(0, 1), 201);
+  await next.request(book, 'POST', reservation(0, 1), 201);
   // Simulate yesterday's loan still being checked out when the next borrower arrives.
   await Item.findByIdAndUpdate(item.id, {
     $push: { bookings: { borrower: first.user.id, ...range(-2, -1), status: 'collected' } },
@@ -278,10 +281,103 @@ test('an overdue loan blocks a later handover until the previous return is recor
   const { loans } = await owner('/loans');
   const previous = book + '/' + loans.find((loan) => loan.status === 'collected').id;
   const later = book + '/' + loans.find((loan) => loan.status === 'reserved').id;
-  const blocked = await owner(later, 'PATCH', { status: 'collected' }, 409);
+  const blocked = await owner(later, 'PATCH', collect, 409);
   assert.match(blocked.error, /previous loan.*returned/i);
   assert.equal((await next.request('/loans')).loans[0].status, 'reserved');
   await owner(previous, 'PATCH', { status: 'returned' });
-  await owner(later, 'PATCH', { status: 'collected' });
+  await owner(later, 'PATCH', collect);
   assert.equal((await next.request('/loans')).loans[0].status, 'collected');
+});
+
+test('a pre-pledge booking keeps the original handover flow', async () => {
+  const { owner, item, book } = await listing();
+  const { request, user } = await student();
+  // Reproduce a loan stored before the pledge fields existed, bypassing Mongoose defaults.
+  const id = new mongoose.Types.ObjectId(item.id);
+  const legacy = {
+    _id: new mongoose.Types.ObjectId(),
+    borrower: new mongoose.Types.ObjectId(user.id),
+    ...range(0, 0),
+    status: 'reserved',
+  };
+  await Item.collection.updateOne({ _id: id }, { $push: { bookings: legacy } });
+  const [loan] = (await request('/loans')).loans;
+  assert.equal(loan.idPledgeAccepted, false);
+  assert.equal(loan.pledgeReturned, false);
+  const url = book + '/' + loan.id;
+  await owner(url, 'PATCH', collect, 400);
+  await owner(url, 'PATCH', { status: 'collected' });
+  await owner(url, 'PATCH', { status: 'returned' });
+  await request(url, 'PATCH', { pledgeReturned: true }, 409);
+  await request(book, 'POST', range(0, 0), 400);
+  await request(book, 'POST', reservation(0, 0), 201);
+});
+
+test('new bookings require explicit agreement and reject card details', async () => {
+  const { owner, item, book } = await listing();
+  const { request } = await student();
+  const dates = range(0, 1);
+  assert.equal('idPledgeAccepted' in item, false);
+  await owner('/items', 'POST', { ...gear, idPledgeAccepted: false }, 400);
+  for (const invalid of [
+    dates,
+    { ...dates, idPledgeAccepted: false },
+    { ...dates, idPledgeAccepted: 'true' },
+    { ...dates, idPledgeAccepted: true, idNumber: 'invalid' },
+    { ...dates, idPledgeAccepted: true, pledgeReturned: true },
+  ])
+    await request(book, 'POST', invalid, 400);
+  assert.equal((await Item.findById(item.id)).bookings.length, 0);
+  await request(book, 'POST', reservation(0, 1), 201);
+  const [loan] = (await request('/loans')).loans;
+  assert.equal(loan.idPledgeAccepted, true);
+  const url = book + '/' + loan.id;
+  await owner(url, 'PATCH', { ...collect, idPhoto: 'invalid' }, 400);
+  await owner(url, 'PATCH', { ...collect, handoverConfirmed: false }, 400);
+  await request(url, 'PATCH', collect, 403);
+  await request(url, 'PATCH', { status: 'cancelled' });
+  await request(url, 'PATCH', { pledgeReturned: true }, 409);
+});
+
+test('the ID card pledge requires two handovers and an independent borrower acknowledgment', async () => {
+  const { owner, item, path, book } = await listing();
+  const { request } = await student();
+  const other = await student();
+  const dates = reservation(0, 1);
+  await request(book, 'POST', dates, 201);
+  const [loan] = (await request('/loans')).loans;
+  const url = book + '/' + loan.id;
+  const ack = { pledgeReturned: true };
+  const publicItem = (await client()('/items')).items.find((i) => i.id === item.id);
+  assert.equal('idPledgeAccepted' in publicItem, false);
+  assert.deepEqual(publicItem.busy, [{ ...range(0, 1), status: 'reserved' }]);
+  await other.request(book, 'POST', dates, 409);
+  await owner(url, 'PATCH', { status: 'collected' }, 400);
+  await owner(url, 'PATCH', collect);
+  await request(url, 'PATCH', ack, 409);
+  await owner(url, 'PATCH', { status: 'returned' }, 400);
+  await owner(url, 'PATCH', { ...giveBack, ...ack }, 400);
+  await owner(url, 'PATCH', giveBack);
+  assert.equal((await request('/loans')).loans[0].pledgeReturned, false);
+  await owner(url, 'PATCH', ack, 403);
+  await other.request(url, 'PATCH', ack, 403);
+  await other.request(book, 'POST', dates, 201);
+  const second = book + '/' + (await other.request('/loans')).loans[0].id;
+  await other.request(second, 'PATCH', { status: 'cancelled' });
+  await other.request(second, 'PATCH', ack, 409);
+  await owner(path, 'DELETE');
+  await request(url, 'PATCH', { pledgeReturned: false }, 400);
+  const { cookie } = await request('/session');
+  const acknowledge = () =>
+    fetch(base + url, {
+      method: 'PATCH',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify(ack),
+    });
+  const attempts = await Promise.all([acknowledge(), acknowledge()]);
+  assert.deepEqual(attempts.map((r) => r.status).sort(), [200, 409]);
+  assert.equal((await request('/loans')).loans[0].pledgeReturned, true);
+  const history = (await owner('/loans')).loans;
+  assert.equal(history.find((l) => l.id === loan.id).pledgeReturned, true);
+  assert.equal(history.find((l) => l.status === 'cancelled').pledgeReturned, false);
 });
